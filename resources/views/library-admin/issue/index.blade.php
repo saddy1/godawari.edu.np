@@ -42,18 +42,28 @@
                     <p class="mt-1 text-xs font-bold text-emerald-700">Active books: {{ $activeLoans->count() }} / {{ $rules['max_active_books'] }}</p>
                 </div>
 
-                <form method="POST" action="{{ route('admin.library.issue.store') }}" class="space-y-3">
-                    @csrf
-                    <input type="hidden" name="borrower_student_id" value="{{ $borrower->id }}">
-                    <label class="text-xs font-black uppercase tracking-widest text-slate-600">Book Barcode / Accession No
-                        <input id="barcodeInput" name="barcode" required autofocus class="mt-1.5 w-full rounded-xl border border-emerald-200 bg-white px-4 py-3 text-sm font-bold normal-case tracking-normal outline-none focus:border-emerald-700">
-                    </label>
-                    <label class="text-xs font-black uppercase tracking-widest text-slate-600">Issued At
-                        <input name="issued_at" type="date" value="{{ now()->toDateString() }}" readonly class="mt-1.5 w-full rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold normal-case tracking-normal outline-none cursor-default text-slate-500">
-                    </label>
-                    <textarea name="remarks" rows="2" placeholder="Remarks" class="w-full rounded-xl border border-emerald-200 bg-white px-4 py-3 text-sm font-bold outline-none focus:border-emerald-700"></textarea>
-                    <button class="rounded-xl bg-emerald-700 px-5 py-3 text-sm font-black text-white hover:bg-emerald-800">Issue Book</button>
-                </form>
+                @if($blocked = $borrower->libraryBlockReason())
+                    <div class="rounded-xl border border-red-200 bg-red-50 p-4">
+                        <p class="font-black text-red-700">Cannot issue a book</p>
+                        <p class="mt-1 text-sm font-semibold text-red-600">{{ $blocked }}</p>
+                        @if(! $borrower->isHrInactive())
+                            <a href="{{ route('admin.library.patrons.index', ['search' => $borrower->roll_number]) }}" class="mt-2 inline-flex rounded-lg bg-red-100 px-3 py-2 text-xs font-black text-red-800 hover:bg-red-200">Reactivate on Patrons page</a>
+                        @endif
+                    </div>
+                @else
+                    <form method="POST" action="{{ route('admin.library.issue.store') }}" class="space-y-3">
+                        @csrf
+                        <input type="hidden" name="borrower_student_id" value="{{ $borrower->id }}">
+                        <label class="text-xs font-black uppercase tracking-widest text-slate-600">Book Barcode / Accession No
+                            <input id="barcodeInput" name="barcode" required autofocus class="mt-1.5 w-full rounded-xl border border-emerald-200 bg-white px-4 py-3 text-sm font-bold normal-case tracking-normal outline-none focus:border-emerald-700">
+                        </label>
+                        <label class="text-xs font-black uppercase tracking-widest text-slate-600">Issued At
+                            <input name="issued_at" type="date" value="{{ now()->toDateString() }}" readonly class="mt-1.5 w-full rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold normal-case tracking-normal outline-none cursor-default text-slate-500">
+                        </label>
+                        <textarea name="remarks" rows="2" placeholder="Remarks" class="w-full rounded-xl border border-emerald-200 bg-white px-4 py-3 text-sm font-bold outline-none focus:border-emerald-700"></textarea>
+                        <button class="rounded-xl bg-emerald-700 px-5 py-3 text-sm font-black text-white hover:bg-emerald-800">Issue Book</button>
+                    </form>
+                @endif
             @else
                 <div class="rounded-xl border border-dashed border-emerald-300 px-5 py-12 text-center font-bold text-emerald-500">Search a borrower from HR data to issue a book.</div>
             @endif
@@ -331,7 +341,7 @@ if (borrowerInput && borrowerResult) {
                     borrowerResult.innerHTML = `<div class="max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl">`
                         + data.map(p => `
                             <button type="button" data-borrower-selection="${escapeBorrowerHtml(p.selection)}" class="block w-full border-b border-slate-100 px-4 py-3 text-left hover:bg-emerald-50">
-                                <span class="block text-sm font-black text-slate-900">${escapeBorrowerHtml(p.name)}</span>
+                                <span class="block text-sm font-black text-slate-900">${escapeBorrowerHtml(p.name)} ${p.status ? `<span class="ml-1 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-black text-red-700">${escapeBorrowerHtml(p.status)}</span>` : ''}</span>
                                 <span class="block text-xs font-bold text-slate-600">Roll/ID: ${escapeBorrowerHtml(p.identifier || 'Not assigned')} · ${escapeBorrowerHtml(p.type)} · ${escapeBorrowerHtml(p.organization)}</span>
                                 <span class="mt-0.5 block text-xs font-semibold text-slate-500">Faculty: ${escapeBorrowerHtml(p.faculty || 'Not assigned')}${p.class ? ' · Class: ' + escapeBorrowerHtml(p.class) : ''}${p.section ? ' · Section ' + escapeBorrowerHtml(p.section) : ''}${p.batch ? ' · Batch ' + escapeBorrowerHtml(p.batch) : ''}</span>
                                 ${(p.mobile || p.email) ? `<span class="mt-0.5 block text-[11px] font-semibold text-slate-400">${escapeBorrowerHtml(p.mobile || '')}${p.mobile && p.email ? ' · ' : ''}${escapeBorrowerHtml(p.email || '')}</span>` : ''}

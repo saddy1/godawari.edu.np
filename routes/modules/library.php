@@ -49,6 +49,7 @@ Route::prefix('admin/library')
 
         // Patrons
         Route::get('/patrons', [LibraryController::class, 'patrons'])->middleware('permission:library.view')->name('patrons.index');
+        Route::patch('/patrons/{member}/status', [LibraryController::class, 'setPatronStatus'])->middleware('permission:library.issue')->name('patrons.status');
 
         // Fines
         Route::get('/fines', [LibraryController::class, 'fines'])->middleware('permission:library.view')->name('fines.index');

@@ -37,10 +37,52 @@ protected $fillable = [
         'permanent_date' => 'date',
         'has_bus_pass' => 'boolean',
         'has_library_card' => 'boolean',
+        'library_inactive' => 'boolean',
+        'library_inactive_at' => 'datetime',
         'profile_completed_at' => 'datetime',
         'card_printed_at'      => 'datetime',
         'is_active'    => 'boolean',
     ];
+
+    /** Why the library made a patron inactive (Library → Patrons). */
+    public const LIBRARY_INACTIVE_REASONS = [
+        'clearance' => 'Library clearance completed',
+        'student_request' => 'On the member\'s request',
+        'left' => 'Left / graduated',
+        'other' => 'Other',
+    ];
+
+    /** Why the library makes an inactive patron active again. */
+    public const LIBRARY_REACTIVATE_REASONS = [
+        'clearance_cancelled' => 'Clearance cancelled / not needed',
+        'readmitted' => 'Re-admitted / back on campus',
+        'made_by_mistake' => 'Made inactive by mistake',
+        'other' => 'Other',
+    ];
+
+    /** Inactive in HR: already left out of every module by the global scope below. */
+    public function isHrInactive(): bool
+    {
+        return $this->is_active === false;
+    }
+
+    /** Why this member may not borrow: HR inactive, or made inactive by the library. Null = may borrow. */
+    public function libraryBlockReason(): ?string
+    {
+        if ($this->isHrInactive()) {
+            return 'This member is inactive in HR. Inactive members cannot borrow or renew books.';
+        }
+        if ($this->library_inactive) {
+            return 'This member\'s library account is inactive'.($this->library_inactive_reason_label ? ' ('.$this->library_inactive_reason_label.')' : '').'. Reactivate it on Library → Patrons to borrow again.';
+        }
+
+        return null;
+    }
+
+    public function getLibraryInactiveReasonLabelAttribute(): ?string
+    {
+        return $this->library_inactive_reason ? (self::LIBRARY_INACTIVE_REASONS[$this->library_inactive_reason] ?? $this->library_inactive_reason) : null;
+    }
 
     // Applied to every query built through this model — routine rosters,
     // attendance, HR search, subject assignments, dashboards — so marking a

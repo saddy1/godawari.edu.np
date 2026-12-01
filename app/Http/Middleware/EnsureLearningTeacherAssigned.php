@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\LearningTeacherSyncService;
 use App\Services\ModuleService;
 use Closure;
 use Illuminate\Http\Request;
@@ -16,6 +17,13 @@ class EnsureLearningTeacherAssigned
             && ! $user->isSuperAdmin()
             && ! $user->isPrincipal()
             && ! $user->hasRole('administrator');
+
+        if ($isScopedTeacher) {
+            // A theory routine assignment already says which faculty/subject
+            // this teacher teaches — derive Learning access from it instead
+            // of requiring an admin to set it up separately in Teacher Maps.
+            app(LearningTeacherSyncService::class)->syncFromRoutine($user);
+        }
 
         if (! $isScopedTeacher || $user->assignedLearningClasses()->exists()) {
             return $next($request);

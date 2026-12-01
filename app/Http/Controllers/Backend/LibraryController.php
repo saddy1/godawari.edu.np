@@ -297,7 +297,10 @@ class LibraryController extends Controller
                 throw ValidationException::withMessages(['barcode' => 'This book copy is already issued or unavailable.']);
             }
 
-            $borrower      = Student::findOrFail($validated['borrower_student_id']);
+            $borrower      = Student::withInactive()->findOrFail($validated['borrower_student_id']);
+            if ($blocked = $borrower->libraryBlockReason()) {
+                throw ValidationException::withMessages(['borrower_student_id' => $blocked]);
+            }
             $patronRules   = $this->rulesForBorrower($borrower, $copy->book);
             $activeLoansQuery = LibraryLoan::where('student_id', $borrower->id)->where('status', 'issued');
             if ($patronRules['_category_id'] !== null) {
@@ -644,6 +647,11 @@ class LibraryController extends Controller
             ]);
         }
 
+        $borrowerRecord = $loan->student_id ? Student::withInactive()->find($loan->student_id) : null;
+        if ($borrowerRecord && ($blocked = $borrowerRecord->libraryBlockReason())) {
+            return back()->withErrors(['renew' => $blocked]);
+        }
+
         $borrower = $loan->user ?: $loan->student;
         $patronRules = $this->rulesForBorrower($borrower ?: new Student(), $loan->copy?->book ?? null);
 
@@ -694,7 +702,11 @@ class LibraryController extends Controller
     {
         $search = trim((string) $request->query('search'));
 
-        $patrons = Student::query()
+        // withInactive(): this page is the one place that manages a patron's
+        // HR-inactive / library-inactive status, so it must be able to see
+        // and filter inactive members too — everywhere else in the app they
+        // stay hidden by the model's global "active" scope.
+        $patrons = Student::withInactive()
             ->withCount([
                 'libraryLoans',
                 'libraryLoans as active_loans_count' => fn ($query) => $query->where('status', 'issued'),
@@ -720,21 +732,91 @@ class LibraryController extends Controller
             ->when($request->filled('type'), fn ($query) => $query->where('member_type', $request->query('type')))
             ->when($request->filled('organization'), fn ($query) => $query->where('organization', $request->query('organization')))
             ->when($request->filled('stream'), fn ($query) => $query->where('stream', $request->query('stream')))
+            ->when($request->filled('semester'), fn ($query) => $query->where('semester', $request->query('semester')))
+            ->when($request->query('status') === 'active', fn ($query) => $query->where('library_inactive', false)
+                ->where(fn ($q) => $q->whereNull('is_active')->orWhere('is_active', true)))
+            ->when($request->query('status') === 'library_inactive', fn ($query) => $query->where('library_inactive', true))
+            ->when($request->query('status') === 'hr_inactive', fn ($query) => $query->where('is_active', false))
             ->orderBy('first_name')
             ->orderBy('last_name')
             ->paginate(25)
             ->withQueryString();
 
         $organizations = Organization::query()->where('is_active', true)->orderBy('name')->get(['name', 'slug']);
-        $classes = Student::query()
+        $classes = Student::withInactive()
             ->whereIn('member_type', ['student', 'teacher', 'staff'])
             ->whereNotNull('stream')
             ->where('stream', '!=', '')
             ->distinct()
             ->orderBy('stream')
             ->pluck('stream');
+        $semesters = Student::withInactive()
+            ->whereIn('member_type', ['student', 'teacher', 'staff'])
+            ->whereNotNull('semester')
+            ->distinct()
+            ->orderBy('semester')
+            ->pluck('semester');
 
-        return view('library-admin.patrons.index', compact('patrons', 'organizations', 'classes'));
+        // Clearance: patrons the library has closed (full clearance requests will be added here later).
+        $clearanceCounts = [
+            'library_inactive' => Student::withInactive()->where('library_inactive', true)->count(),
+            'cleared' => Student::withInactive()->where('library_inactive', true)->where('library_inactive_reason', 'clearance')->count(),
+            'hr_inactive_with_books' => Student::withInactive()->where('is_active', false)
+                ->whereHas('libraryLoans', fn ($q) => $q->where('status', 'issued'))->count(),
+        ];
+        $recentlyCleared = Student::withInactive()->where('library_inactive', true)->latest('library_inactive_at')->limit(5)
+            ->get(['id', 'first_name', 'middle_name', 'last_name', 'roll_number', 'member_type', 'library_inactive_reason', 'library_inactive_at']);
+
+        return view('library-admin.patrons.index', compact('patrons', 'organizations', 'classes', 'semesters', 'clearanceCounts', 'recentlyCleared'));
+    }
+
+    /**
+     * Library → Patrons: make a patron inactive for the library (after clearance or on request),
+     * or active again. Inactive patrons cannot borrow or renew; they can still return books.
+     */
+    public function setPatronStatus(Request $request, Student $member): RedirectResponse
+    {
+        $active = $request->boolean('active');
+        $data = $request->validate([
+            'active' => ['required', 'boolean'],
+            'reason' => ['required', Rule::in(array_keys($active ? Student::LIBRARY_REACTIVATE_REASONS : Student::LIBRARY_INACTIVE_REASONS))],
+            'remarks' => ['nullable', 'string', 'max:500'],
+        ], ['reason.required' => $active ? 'Choose why the library account is being made active again.' : 'Choose why the library account is being made inactive.']);
+
+        if ($active) {
+            if ($member->isHrInactive()) {
+                return back()->with('error', "{$member->full_name} is inactive in HR, so the library account cannot be reactivated here. Ask HR to make them active first.");
+            }
+            $member->forceFill(['library_inactive' => false, 'library_inactive_reason' => null, 'library_inactive_remarks' => null, 'library_inactive_at' => null, 'library_inactive_by' => null])->save();
+            $reasonLabel = Student::LIBRARY_REACTIVATE_REASONS[$data['reason']];
+            $this->logActivity('patron_reactivated', ['user_id' => $member->user_id, 'borrower_name' => $member->full_name, 'borrower_identifier' => $member->roll_number,
+                'details' => "Library account of {$member->full_name} ({$member->roll_number}) made active: {$reasonLabel}.".(filled($data['remarks'] ?? null) ? ' '.$data['remarks'] : '')]);
+
+            return back()->with('success', "{$member->full_name} ({$member->roll_number})'s library account is active again ({$reasonLabel}).");
+        }
+
+        // Clearance means nothing is left with the library.
+        $activeLoans = LibraryLoan::where('status', 'issued')
+            ->where(fn ($q) => $q->where('student_id', $member->id)->when($member->user_id, fn ($w) => $w->orWhere('user_id', $member->user_id)))
+            ->count();
+        $fineDue = LibraryLoan::where(fn ($q) => $q->where('student_id', $member->id)->when($member->user_id, fn ($w) => $w->orWhere('user_id', $member->user_id)))
+            ->get()->sum(fn ($loan) => $loan->status === 'issued' ? $loan->accrued_fine : $loan->outstanding_fine);
+        if ($activeLoans > 0 || $fineDue > 0) {
+            return back()->with('error', "{$member->full_name} cannot be made inactive yet: "
+                .collect([$activeLoans ? "{$activeLoans} book(s) not returned" : null, $fineDue > 0 ? 'Rs. '.number_format($fineDue, 2).' fine due' : null])->filter()->implode(' and ').'.');
+        }
+
+        $member->forceFill([
+            'library_inactive' => true,
+            'library_inactive_reason' => $data['reason'],
+            'library_inactive_remarks' => $data['remarks'] ?? null,
+            'library_inactive_at' => now(),
+            'library_inactive_by' => auth()->id(),
+        ])->save();
+        $this->logActivity('patron_deactivated', ['user_id' => $member->user_id, 'borrower_name' => $member->full_name,
+            'details' => "Library account of {$member->full_name} made inactive: ".Student::LIBRARY_INACTIVE_REASONS[$data['reason']].'.']);
+
+        return back()->with('success', "{$member->full_name}'s library account is now inactive. They cannot borrow books until it is reactivated.");
     }
 
     // ──────────────────────────────────────────────────────────────────
@@ -1453,7 +1535,10 @@ class LibraryController extends Controller
             return response()->json([]);
         }
 
-        $members = Student::query()
+        // withInactive(): an inactive patron should still be findable here — the
+        // Issue page needs to be able to show them (with their blocked status)
+        // rather than silently acting as if they don't exist.
+        $members = Student::withInactive()
             ->where(function ($query) use ($search) {
                 $query->where('first_name', 'like', "%{$search}%")
                     ->orWhere('middle_name', 'like', "%{$search}%")
@@ -1496,6 +1581,7 @@ class LibraryController extends Controller
             'batch'        => $member->batch,
             'mobile'       => $member->mobile,
             'email'        => $member->email,
+            'status'       => $member->isHrInactive() ? 'Inactive in HR' : ($member->library_inactive ? 'Library inactive' : null),
         ]));
     }
 
@@ -1667,10 +1753,10 @@ class LibraryController extends Controller
     private function findBorrower(string $query): ?Student
     {
         if (preg_match('/^student:(\d+)$/', $query, $match)) {
-            return Student::find((int) $match[1]);
+            return Student::withInactive()->find((int) $match[1]);
         }
 
-        return Student::query()
+        return Student::withInactive()
             ->where(function ($memberQuery) use ($query) {
                 $memberQuery->where('roll_number', $query)
                     ->orWhere('registration_no', $query)
