@@ -134,11 +134,23 @@
 <style>
 @media print {
     @page { size: A4 landscape; margin: 12mm; }
-    html, body { height: auto !important; min-height: 0 !important; overflow: visible !important; background: #fff !important; }
+    html, body {
+        height: auto !important;
+        min-height: 0 !important;
+        overflow: visible !important;
+        background: #fff !important;
+        color: #000 !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
     /* The admin layout uses a fixed viewport and an internal scroller. Reset
        both for printing so every allocation flows onto subsequent pages. */
     body > div { display: block !important; height: auto !important; min-height: 0 !important; overflow: visible !important; }
-    body > div > aside, [data-page-scroll-root] > header, .print\\:hidden { display: none !important; }
+    body > div > aside,
+    [data-page-scroll-root] > header,
+    /* The shared module header is sticky; target it directly as a fallback. */
+    body header.sticky,
+    .print\\:hidden { display: none !important; }
     [data-page-scroll-root], [data-page-scroll-root] > main {
         display: block !important;
         height: auto !important;
@@ -152,8 +164,25 @@
         max-height: none !important;
         overflow: visible !important;
     }
-    #allocation-register table { font-size: 9px !important; }
-    #allocation-register th, #allocation-register td { padding: 5px !important; }
+    #allocation-register,
+    #allocation-register header,
+    #allocation-register footer,
+    #allocation-register table,
+    #allocation-register th,
+    #allocation-register td,
+    #allocation-register p,
+    #allocation-register h2 {
+        color: #000 !important;
+        opacity: 1 !important;
+    }
+    #allocation-register table { font-size: 10px !important; line-height: 1.25 !important; }
+    #allocation-register th,
+    #allocation-register td {
+        padding: 5px !important;
+        border-color: #000 !important;
+        border-width: 1px !important;
+    }
+    #allocation-register th { font-weight: 800 !important; }
     thead { display: table-header-group; }
     tr { break-inside: avoid; page-break-inside: avoid; }
 }
