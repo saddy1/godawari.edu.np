@@ -59,6 +59,20 @@
     </form>
 
     <section id="allocation-register" class="rounded-xl border border-slate-300 bg-white shadow-sm print:border-0 print:shadow-none">
+        <div class="grid grid-cols-1 gap-3 border-b border-slate-200 px-5 py-4 sm:grid-cols-3 print:hidden">
+            <div class="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3">
+                <p class="text-[10px] font-black uppercase tracking-widest text-blue-600">Borrowers</p>
+                <p class="mt-1 text-2xl font-black text-blue-900">{{ $allocationStats['borrowers'] }}</p>
+            </div>
+            <div class="rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3">
+                <p class="text-[10px] font-black uppercase tracking-widest text-emerald-600">Books allocated</p>
+                <p class="mt-1 text-2xl font-black text-emerald-900">{{ $allocationStats['issued'] }}</p>
+            </div>
+            <div class="rounded-xl border border-red-100 bg-red-50 px-4 py-3">
+                <p class="text-[10px] font-black uppercase tracking-widest text-red-600">Books overdue</p>
+                <p class="mt-1 text-2xl font-black text-red-900">{{ $allocationStats['overdue'] }}</p>
+            </div>
+        </div>
         <header class="border-b border-slate-200 px-5 py-5 text-center print:border-slate-900 print:px-0">
             <p class="text-xs font-bold uppercase tracking-[0.18em] text-slate-500">Library Department</p>
             <h2 class="mt-1 text-xl font-black uppercase text-slate-950">Resource Allocation Register</h2>
@@ -86,19 +100,23 @@
                     </tr>
                 </thead>
                 <tbody>
-                    @forelse($allocations as $index => $loan)
-                        @php $member = $loan->student; @endphp
-                        <tr class="even:bg-slate-50/60 print:even:bg-white">
-                            <td class="border border-slate-200 px-3 py-2 text-center font-bold print:border-slate-900">{{ $index + 1 }}</td>
-                            <td class="border border-slate-200 px-3 py-2 font-bold text-slate-900 print:border-slate-900">{{ $member?->full_name ?: $loan->borrower_name }}</td>
-                            <td class="border border-slate-200 px-3 py-2 print:border-slate-900">{{ $member?->roll_number ?: '—' }}</td>
-                            <td class="border border-slate-200 px-3 py-2 print:border-slate-900">{{ $member?->mobile ?: ($member?->guardian_contact ?: ($loan->user?->phone ?: '—')) }}</td>
-                            <td class="border border-slate-200 px-3 py-2 print:border-slate-900">{{ $loan->copy?->book?->title ?: 'Resource unavailable' }}</td>
-                            <td class="border border-slate-200 px-3 py-2 print:border-slate-900">{{ $loan->copy?->accession_no ?: '—' }}</td>
-                            <td class="border border-slate-200 px-3 py-2 print:border-slate-900">{{ $loan->issued_at?->format('d M Y') ?: '—' }}</td>
-                            @php $overdue = $loan->due_date?->isPast(); @endphp
-                            <td class="border border-slate-200 px-3 py-2 font-bold print:border-slate-900 {{ $overdue ? 'text-red-700' : 'text-emerald-700' }}">{{ $overdue ? 'OVERDUE' : 'Issued' }}</td>
-                        </tr>
+                    @forelse($allocationGroups->values() as $borrowerIndex => $loans)
+                        @php $member = $loans->first()->student; $rowCount = $loans->count(); @endphp
+                        @foreach($loans as $resourceIndex => $loan)
+                            <tr class="{{ $borrowerIndex % 2 ? 'bg-slate-50/60 print:bg-white' : '' }}">
+                                @if($resourceIndex === 0)
+                                    <td rowspan="{{ $rowCount }}" class="border border-slate-200 px-3 py-2 text-center align-top font-bold print:border-slate-900">{{ $borrowerIndex + 1 }}</td>
+                                    <td rowspan="{{ $rowCount }}" class="border border-slate-200 px-3 py-2 align-top font-bold text-slate-900 print:border-slate-900">{{ $member?->full_name ?: $loan->borrower_name }}</td>
+                                    <td rowspan="{{ $rowCount }}" class="border border-slate-200 px-3 py-2 align-top print:border-slate-900">{{ $member?->roll_number ?: '—' }}</td>
+                                    <td rowspan="{{ $rowCount }}" class="border border-slate-200 px-3 py-2 align-top print:border-slate-900">{{ $member?->mobile ?: ($member?->guardian_contact ?: ($loan->user?->phone ?: '—')) }}</td>
+                                @endif
+                                <td class="border border-slate-200 px-3 py-2 print:border-slate-900">{{ $loan->copy?->book?->title ?: 'Resource unavailable' }}</td>
+                                <td class="border border-slate-200 px-3 py-2 print:border-slate-900">{{ $loan->copy?->accession_no ?: '—' }}</td>
+                                <td class="border border-slate-200 px-3 py-2 print:border-slate-900">{{ $loan->issued_at?->format('d M Y') ?: '—' }}</td>
+                                @php $overdue = $loan->due_date?->isPast(); @endphp
+                                <td class="border border-slate-200 px-3 py-2 font-bold print:border-slate-900 {{ $overdue ? 'text-red-700' : 'text-emerald-700' }}">{{ $overdue ? 'OVERDUE' : 'Issued' }}</td>
+                            </tr>
+                        @endforeach
                     @empty
                         <tr><td colspan="8" class="border border-slate-200 px-4 py-10 text-center font-bold text-slate-400 print:border-slate-900">No resource allocations match the selected filters.</td></tr>
                     @endforelse

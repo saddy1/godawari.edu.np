@@ -869,8 +869,20 @@ class LibraryController extends Controller
             ->orderByDesc('issued_at')
             ->get();
 
+        // Keep each borrower together in the printed register.  A member's
+        // identity is printed once while each allocated resource retains its
+        // own row beside it.
+        $allocationGroups = $allocations->groupBy(fn (LibraryLoan $loan) =>
+            $loan->student_id ? 'student-'.$loan->student_id : ($loan->user_id ? 'user-'.$loan->user_id : 'name-'.$loan->borrower_name)
+        );
+        $allocationStats = [
+            'borrowers' => $allocationGroups->count(),
+            'issued'    => $allocations->count(),
+            'overdue'   => $allocations->filter(fn (LibraryLoan $loan) => $loan->due_date?->isPast())->count(),
+        ];
+
         return view('library-admin.reports.allocations', compact(
-            'organizations', 'organization', 'departments', 'department', 'memberType', 'semester', 'allocations'
+            'organizations', 'organization', 'departments', 'department', 'memberType', 'semester', 'allocations', 'allocationGroups', 'allocationStats'
         ));
     }
 
