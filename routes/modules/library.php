@@ -70,6 +70,7 @@ Route::prefix('admin/library')
         // Reports
         Route::get('/activity-logs', [LibraryController::class, 'activityLogs'])->middleware('permission:library.reports')->name('activity-logs.index');
         Route::get('/reports', [LibraryController::class, 'statistics'])->middleware('permission:library.reports')->name('reports.index');
+        Route::get('/reports/allocations', [LibraryController::class, 'allocationReport'])->middleware('permission:library.reports')->name('reports.allocations');
         Route::get('/reports/download', [LibraryController::class, 'downloadReport'])->middleware('permission:library.reports')->name('reports.download');
         // backward compat alias
         Route::get('/statistics', [LibraryController::class, 'statistics'])->middleware('permission:library.reports')->name('statistics.index');

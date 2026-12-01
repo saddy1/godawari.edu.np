@@ -37,6 +37,10 @@
            class="rounded-xl border border-slate-200 px-4 py-2 text-sm font-black text-slate-700 hover:bg-slate-50">
             Activity Logs →
         </a>
+        <a href="{{ route('admin.library.reports.allocations') }}"
+           class="rounded-xl bg-[#1a5632] px-4 py-2 text-sm font-black text-white hover:opacity-90">
+            Resource Allocation Register
+        </a>
     </div>
 
     {{-- ── SUMMARY STAT CARDS ── --}}

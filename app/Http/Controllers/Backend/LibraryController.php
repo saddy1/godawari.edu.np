@@ -823,6 +823,56 @@ class LibraryController extends Controller
         ));
     }
 
+    /**
+     * A printable allocation register for a faculty/class and, where relevant,
+     * a semester.  One row represents one resource issued to a member.
+     */
+    public function allocationReport(Request $request): View
+    {
+        $organizations = Organization::where('is_active', true)->orderBy('name')->get();
+        $organization = $request->filled('organization_id')
+            ? $organizations->firstWhere('id', $request->integer('organization_id'))
+            : null;
+        $departments = $organization
+            ? Department::where('organization_id', $organization->id)->where('is_active', true)->orderBy('name')->get()
+            : collect();
+        $department = $request->filled('department_id')
+            ? $departments->firstWhere('id', $request->integer('department_id'))
+            : null;
+        $memberType = $request->query('member_type', 'all');
+        $semester = $request->integer('semester') ?: null;
+
+        abort_unless(in_array($memberType, ['all', 'student', 'faculty'], true), 422);
+        abort_if($request->filled('department_id') && ! $department, 422, 'The selected faculty or class does not belong to the selected organization.');
+        abort_if($semester && (! $department || $department->academic_system !== 'semester'), 422, 'Semester is available only for semester-based faculties.');
+
+        $allocations = LibraryLoan::query()
+            ->with(['copy.book', 'student', 'user'])
+            ->whereHas('student', function ($query) use ($organization, $department, $memberType, $semester) {
+                if ($organization) {
+                    $query->where('organization', $organization->slug);
+                }
+                if ($department) {
+                    $query->where('stream', $department->name);
+                }
+                if ($memberType === 'student') {
+                    $query->where('member_type', 'student');
+                } elseif ($memberType === 'faculty') {
+                    $query->whereIn('member_type', ['teacher', 'staff']);
+                }
+                if ($semester) {
+                    $query->where('semester', $semester);
+                }
+            })
+            ->orderBy('borrower_name')
+            ->orderByDesc('issued_at')
+            ->get();
+
+        return view('library-admin.reports.allocations', compact(
+            'organizations', 'organization', 'departments', 'department', 'memberType', 'semester', 'allocations'
+        ));
+    }
+
     // ──────────────────────────────────────────────────────────────────
     // REPORT DOWNLOADS (CSV)
     // ──────────────────────────────────────────────────────────────────
@@ -840,6 +890,7 @@ class LibraryController extends Controller
             'overdue'           => $this->csvOverdue(),
             'fines'             => $this->csvFines($from, $to),
             'all_books'         => $this->csvAllBooks(),
+            'allocations'       => $this->csvAllocations($request),
             default             => abort(404, 'Unknown report type'),
         };
     }
@@ -896,6 +947,47 @@ class LibraryController extends Controller
 
         return $this->csvStream('all_books_' . now()->format('Ymd') . '.csv',
             ['Title', 'Author', 'ISBN', 'Category', 'Total Copies', 'Available', 'Issued'], $rows);
+    }
+
+    private function csvAllocations(Request $request): StreamedResponse
+    {
+        $organization = $request->filled('organization_id')
+            ? Organization::findOrFail($request->integer('organization_id'))
+            : null;
+        $department = $request->filled('department_id')
+            ? Department::where('id', $request->integer('department_id'))
+                ->when($organization, fn ($query) => $query->where('organization_id', $organization->id))
+                ->firstOrFail()
+            : null;
+        $memberType = $request->query('member_type', 'all');
+        $semester = $request->integer('semester') ?: null;
+
+        abort_unless(in_array($memberType, ['all', 'student', 'faculty'], true), 422);
+
+        $rows = LibraryLoan::query()
+            ->with(['copy.book', 'student', 'user'])
+            ->whereHas('student', function ($query) use ($organization, $department, $memberType, $semester) {
+                if ($organization) $query->where('organization', $organization->slug);
+                if ($department) $query->where('stream', $department->name);
+                if ($memberType === 'student') $query->where('member_type', 'student');
+                if ($memberType === 'faculty') $query->whereIn('member_type', ['teacher', 'staff']);
+                if ($semester) $query->where('semester', $semester);
+            })
+            ->orderBy('borrower_name')->orderByDesc('issued_at')->get()
+            ->values()
+            ->map(fn (LibraryLoan $loan, int $index) => [
+                $index + 1,
+                $loan->student?->full_name ?: $loan->borrower_name,
+                $loan->student?->roll_number ?? '',
+                $loan->student?->mobile ?: ($loan->student?->guardian_contact ?: ($loan->user?->phone ?? '')),
+                $loan->copy?->book?->title ?? 'Resource unavailable',
+                $loan->copy?->accession_no ?? '',
+                optional($loan->issued_at)->format('Y-m-d') ?? '',
+                $loan->status,
+            ]);
+
+        return $this->csvStream('resource_allocations_' . now()->format('Ymd') . '.csv',
+            ['SN', 'Student / Faculty Name', 'Roll No.', 'Contact No.', 'Resource Allocation', 'Accession No.', 'Allocated On', 'Status'], $rows);
     }
 
     private function csvDailyIssues(string $from, string $to): StreamedResponse
