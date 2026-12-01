@@ -848,6 +848,7 @@ class LibraryController extends Controller
 
         $allocations = LibraryLoan::query()
             ->with(['copy.book', 'student', 'user'])
+            ->where('status', 'issued')
             ->whereHas('student', function ($query) use ($organization, $department, $memberType, $semester) {
                 if ($organization) {
                     $query->where('organization', $organization->slug);
@@ -966,6 +967,7 @@ class LibraryController extends Controller
 
         $rows = LibraryLoan::query()
             ->with(['copy.book', 'student', 'user'])
+            ->where('status', 'issued')
             ->whereHas('student', function ($query) use ($organization, $department, $memberType, $semester) {
                 if ($organization) $query->where('organization', $organization->slug);
                 if ($department) $query->where('stream', $department->name);
@@ -983,7 +985,7 @@ class LibraryController extends Controller
                 $loan->copy?->book?->title ?? 'Resource unavailable',
                 $loan->copy?->accession_no ?? '',
                 optional($loan->issued_at)->format('Y-m-d') ?? '',
-                $loan->status,
+                $loan->due_date && $loan->due_date->isPast() ? 'Overdue' : 'Issued',
             ]);
 
         return $this->csvStream('resource_allocations_' . now()->format('Ymd') . '.csv',

@@ -63,7 +63,7 @@
             <p class="text-xs font-bold uppercase tracking-[0.18em] text-slate-500">Library Department</p>
             <h2 class="mt-1 text-xl font-black uppercase text-slate-950">Resource Allocation Register</h2>
             <p class="mt-1 text-sm font-bold text-slate-600">{{ $scope ?: 'All faculties, classes and semesters' }}</p>
-            <p class="mt-1 text-xs text-slate-500">Printed: {{ now()->format('d M Y, h:i A') }} · {{ $allocations->count() }} allocation(s)</p>
+            <p class="mt-1 text-xs text-slate-500">Currently issued resources only · Printed: {{ now()->format('d M Y, h:i A') }} · {{ $allocations->count() }} allocation(s)</p>
         </header>
 
         <div class="flex flex-wrap justify-end gap-2 border-b border-slate-200 px-5 py-3 print:hidden">
@@ -96,7 +96,8 @@
                             <td class="border border-slate-200 px-3 py-2 print:border-slate-900">{{ $loan->copy?->book?->title ?: 'Resource unavailable' }}</td>
                             <td class="border border-slate-200 px-3 py-2 print:border-slate-900">{{ $loan->copy?->accession_no ?: '—' }}</td>
                             <td class="border border-slate-200 px-3 py-2 print:border-slate-900">{{ $loan->issued_at?->format('d M Y') ?: '—' }}</td>
-                            <td class="border border-slate-200 px-3 py-2 font-bold capitalize print:border-slate-900">{{ $loan->status }}</td>
+                            @php $overdue = $loan->due_date?->isPast(); @endphp
+                            <td class="border border-slate-200 px-3 py-2 font-bold print:border-slate-900 {{ $overdue ? 'text-red-700' : 'text-emerald-700' }}">{{ $overdue ? 'OVERDUE' : 'Issued' }}</td>
                         </tr>
                     @empty
                         <tr><td colspan="8" class="border border-slate-200 px-4 py-10 text-center font-bold text-slate-400 print:border-slate-900">No resource allocations match the selected filters.</td></tr>
@@ -115,14 +116,28 @@
 <style>
 @media print {
     @page { size: A4 landscape; margin: 12mm; }
-    body { background: #fff !important; }
+    html, body { height: auto !important; min-height: 0 !important; overflow: visible !important; background: #fff !important; }
+    /* The admin layout uses a fixed viewport and an internal scroller. Reset
+       both for printing so every allocation flows onto subsequent pages. */
+    body > div { display: block !important; height: auto !important; min-height: 0 !important; overflow: visible !important; }
     body > div > aside, [data-page-scroll-root] > header, .print\\:hidden { display: none !important; }
-    [data-page-scroll-root], main { overflow: visible !important; padding: 0 !important; }
-    #allocation-register { width: 100% !important; }
+    [data-page-scroll-root], [data-page-scroll-root] > main {
+        display: block !important;
+        height: auto !important;
+        min-height: 0 !important;
+        overflow: visible !important;
+        padding: 0 !important;
+    }
+    #allocation-register, #allocation-register > div {
+        width: 100% !important;
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+    }
     #allocation-register table { font-size: 9px !important; }
     #allocation-register th, #allocation-register td { padding: 5px !important; }
     thead { display: table-header-group; }
-    tr { break-inside: avoid; }
+    tr { break-inside: avoid; page-break-inside: avoid; }
 }
 </style>
 @endpush
