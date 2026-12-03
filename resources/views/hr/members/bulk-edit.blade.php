@@ -32,7 +32,7 @@
         {{-- ── LEFT: Search + results ─────────────────────────────────── --}}
         <div class="min-h-0 space-y-4">
             <div class="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
-                <div class="grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-[minmax(0,2fr)_repeat(6,minmax(0,1fr))]">
+                <div class="grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-[minmax(0,2fr)_repeat(7,minmax(0,1fr))]">
                     <input type="text" x-model="q" @input.debounce.150ms="search()"
                            placeholder="Search name, roll number, email, mobile…" autocomplete="off"
                            class="w-full min-w-0 rounded-xl border border-gray-300 px-4 py-3 text-sm font-semibold focus:border-[#1a5632] focus:outline-none focus:ring-2 focus:ring-[#1a5632]/15">
@@ -77,6 +77,16 @@
                         <option value="" x-text="stream ? 'All sections' : 'Choose class'"></option>
                         <template x-for="item in sectionOptions" :key="item.id"><option :value="item.name" x-text="sectionLabel(item)"></option></template>
                     </select>
+
+                    <select x-model="resultLimit" @change="search()"
+                            class="w-full min-w-0 rounded-xl border border-gray-300 px-4 py-3 text-sm font-semibold focus:border-[#1a5632] focus:outline-none focus:ring-2 focus:ring-[#1a5632]/15">
+                        <option value="50">Show 50</option>
+                        <option value="100">Show 100</option>
+                        <option value="150">Show 150</option>
+                        <option value="200">Show 200</option>
+                        <option value="500">Show 500</option>
+                        <option value="all">Show all</option>
+                    </select>
                 </div>
             </div>
 
@@ -87,7 +97,7 @@
                         <span x-show="!loading && q === '' && !type && !gender && !batch && !organization && !stream && !section">Search or filter to find members</span>
                         <span x-show="!loading && (q !== '' || type || gender || batch || organization || stream || section)">
                             <span x-text="visibleResults.length"></span> available
-                            <span x-show="results.length === resultLimit" class="font-medium text-amber-600"> · Refine search to see more</span>
+                            <span x-show="resultLimit !== 'all' && results.length === Number(resultLimit)" class="font-medium text-amber-600"> · More match — raise "Show" or refine search</span>
                         </span>
                     </p>
                     <button type="button" @click="selectAllVisible()" x-show="visibleResults.length > 0"
@@ -130,6 +140,48 @@
 
         {{-- ── RIGHT: Selection + bulk edit fields ────────────────────── --}}
         <div class="space-y-4">
+            @if(auth()->user()?->isSuperAdmin())
+            <div class="rounded-2xl border border-red-200 bg-red-50 p-5 shadow-sm">
+                <p class="text-xs font-extrabold uppercase tracking-widest text-red-700">Super Admin Only</p>
+                <h2 class="mt-0.5 text-sm font-extrabold text-red-900">Bulk Password Reset</h2>
+                <p class="mt-1 text-[11px] font-semibold text-red-700">
+                    Resets the login password for <strong>every</strong> member matching the search filters on the left
+                    (not just the ones you've ticked) — this is the way to reach more than 250 at once, e.g. a whole school.
+                </p>
+
+                <div class="mt-3 rounded-xl bg-white px-3 py-2.5 text-xs font-bold text-gray-600">
+                    <span x-show="!organization && !stream && !section && !type && !gender && !batch && !q">Choose a filter on the left (e.g. Organization) to see how many accounts this will reset.</span>
+                    <span x-show="(organization || stream || section || type || gender || batch || q) && passwordResetLoading">Checking…</span>
+                    <span x-show="(organization || stream || section || type || gender || batch || q) && !passwordResetLoading && passwordResetCount !== null">
+                        <span x-text="passwordResetCount"></span> member(s) match these filters ·
+                        <strong><span x-text="passwordResetWithLogin"></span> have a login account</strong> and will be reset.
+                    </span>
+                </div>
+
+                <form method="POST" action="{{ route('admin.hr.members.bulk-password-reset') }}" class="mt-3 space-y-3"
+                      @submit="return confirmPasswordReset($event)">
+                    @csrf
+                    <input type="hidden" name="q" :value="q">
+                    <input type="hidden" name="search" :value="q">
+                    <input type="hidden" name="type" :value="type">
+                    <input type="hidden" name="organization" :value="organization">
+                    <input type="hidden" name="stream" :value="stream">
+                    <input type="hidden" name="section" :value="section">
+                    <input type="hidden" name="gender" :value="gender">
+                    <input type="hidden" name="batch" :value="batch">
+                    <div>
+                        <label class="mb-1 block text-[11px] font-extrabold uppercase tracking-wider text-red-700">New password for all matching accounts</label>
+                        <input name="password" x-model="passwordResetPassword" required minlength="8"
+                               class="w-full rounded-xl border border-red-300 bg-white px-3 py-2.5 text-sm font-bold focus:border-red-600 focus:outline-none focus:ring-2 focus:ring-red-600/15">
+                    </div>
+                    <button type="submit" :disabled="!passwordResetWithLogin"
+                            class="w-full rounded-xl bg-red-600 px-5 py-3 text-sm font-extrabold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40">
+                        Reset password for <span x-text="passwordResetWithLogin ?? 0"></span> account(s)
+                    </button>
+                </form>
+            </div>
+            @endif
+
             <div class="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
                 <div class="mb-3 flex items-center justify-between">
                     <p class="text-xs font-extrabold uppercase tracking-widest text-gray-400">
@@ -243,7 +295,12 @@
             selectedIds: [],
             selectedMembers: {},
             controller: null,
-            resultLimit: 250,
+            resultLimit: '100',
+            passwordResetPassword: '12345678',
+            passwordResetCount: null,
+            passwordResetWithLogin: null,
+            passwordResetLoading: false,
+            passwordResetController: null,
 
             get organizationOptions() {
                 return Object.entries(this.formOptions || {});
@@ -279,25 +336,69 @@
 
                 if (!this.q && !this.type && !this.gender && !this.batch && !this.organization && !this.stream && !this.section) {
                     this.results = [];
+                } else {
+                    this.loading = true;
+                    try {
+                        const params = new URLSearchParams({ q: this.q, type: this.type, gender: this.gender, batch: this.batch, organization: this.organization, stream: this.stream, section: this.section, limit: this.resultLimit });
+                        const res = await fetch(`{{ route('admin.hr.members.bulk-edit.search') }}?${params}`, {
+                            headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                            signal: this.controller.signal,
+                        });
+                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                        const payload = await res.json();
+                        this.results = payload.members || [];
+                    } catch (err) {
+                        if (err.name !== 'AbortError') console.error('Unable to search members:', err);
+                    } finally {
+                        this.loading = false;
+                    }
+                }
+
+                @if(auth()->user()?->isSuperAdmin())
+                this.fetchPasswordResetCount();
+                @endif
+            },
+
+            @if(auth()->user()?->isSuperAdmin())
+            async fetchPasswordResetCount() {
+                if (this.passwordResetController) this.passwordResetController.abort();
+                this.passwordResetController = new AbortController();
+
+                if (!this.q && !this.type && !this.gender && !this.batch && !this.organization && !this.stream && !this.section) {
+                    this.passwordResetCount = null;
+                    this.passwordResetWithLogin = null;
                     return;
                 }
 
-                this.loading = true;
+                this.passwordResetLoading = true;
                 try {
-                    const params = new URLSearchParams({ q: this.q, type: this.type, gender: this.gender, batch: this.batch, organization: this.organization, stream: this.stream, section: this.section });
-                    const res = await fetch(`{{ route('admin.hr.members.bulk-edit.search') }}?${params}`, {
+                    const params = new URLSearchParams({ search: this.q, type: this.type, gender: this.gender, batch: this.batch, organization: this.organization, stream: this.stream, section: this.section });
+                    const res = await fetch(`{{ route('admin.hr.members.bulk-password-reset.count') }}?${params}`, {
                         headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-                        signal: this.controller.signal,
+                        signal: this.passwordResetController.signal,
                     });
                     if (!res.ok) throw new Error(`HTTP ${res.status}`);
                     const payload = await res.json();
-                    this.results = payload.members || [];
+                    this.passwordResetCount = payload.count ?? 0;
+                    this.passwordResetWithLogin = payload.with_login ?? 0;
                 } catch (err) {
-                    if (err.name !== 'AbortError') console.error('Unable to search members:', err);
+                    if (err.name !== 'AbortError') console.error('Unable to check password reset count:', err);
                 } finally {
-                    this.loading = false;
+                    this.passwordResetLoading = false;
                 }
             },
+
+            confirmPasswordReset(event) {
+                const count = this.passwordResetWithLogin ?? 0;
+                if (count === 0) { event.preventDefault(); return false; }
+                const ok = confirm(
+                    `This will immediately change the login password for ${count} account(s) matching the current filters to "${this.passwordResetPassword}". `
+                    + `They will need the new password to log in. This cannot be undone. Continue?`
+                );
+                if (!ok) event.preventDefault();
+                return ok;
+            },
+            @endif
 
             toggle(member) {
                 const idx = this.selectedIds.indexOf(member.id);

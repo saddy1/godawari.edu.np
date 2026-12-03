@@ -792,7 +792,10 @@ class MemberController extends Controller
         ]);
     }
 
-    public function bulkEditSearch(Request $request)
+    // Filters specific to the Bulk Edit picker's live search box (param names
+    // `q`/`type`/... differ from the HR listing's filteredMembersQuery above,
+    // which the Bulk Password Reset panel below uses instead).
+    private function bulkEditSearchQuery(Request $request)
     {
         $q = trim((string) $request->input('q', ''));
         $type = $request->input('type');
@@ -802,11 +805,7 @@ class MemberController extends Controller
         $gender = $request->input('gender');
         $batch = $request->input('batch');
 
-        if ($q === '' && !$type && !$organization && !$stream && !$section && !$gender && !$batch) {
-            return response()->json(['members' => []]);
-        }
-
-        $members = Student::query()
+        return Student::query()
             ->when($type, fn ($query) => $query->where('member_type', $type))
             ->when($gender, fn ($query) => $query->where('gender', $gender))
             ->when($organization, fn ($query) => $query->where('organization', $organization))
@@ -823,9 +822,31 @@ class MemberController extends Controller
                         ->orWhere('email', 'like', "%{$q}%")
                         ->orWhere('mobile', 'like', "%{$q}%");
                 });
-            })
+            });
+    }
+
+    private function bulkEditSearchFiltersBlank(Request $request): bool
+    {
+        return trim((string) $request->input('q', '')) === ''
+            && !$request->input('type') && !$request->input('organization')
+            && !$request->input('stream') && !$request->input('section')
+            && !$request->input('gender') && !$request->input('batch');
+    }
+
+    public function bulkEditSearch(Request $request)
+    {
+        if ($this->bulkEditSearchFiltersBlank($request)) {
+            return response()->json(['members' => []]);
+        }
+
+        // "Show all" still caps at 2000 — a safety ceiling, not a real-world
+        // limit (the largest single filter match today is ~1500 students).
+        $limitInput = $request->input('limit', '100');
+        $limit = $limitInput === 'all' ? 2000 : max(1, min(2000, (int) $limitInput));
+
+        $members = $this->bulkEditSearchQuery($request)
             ->orderBy('first_name')
-            ->limit(250)
+            ->limit($limit)
             ->get(['id', 'first_name', 'middle_name', 'last_name', 'roll_number', 'member_type', 'stream', 'section', 'section_id', 'batch', 'gender', 'lab_group_id', 'photo'])
             ->load('labGroup')
             ->map(fn (Student $s) => [
@@ -844,6 +865,61 @@ class MemberController extends Controller
             ]);
 
         return response()->json(['members' => $members]);
+    }
+
+    // At least one real filter must be set — this endpoint is not meant to
+    // reset every single login in the system in one call.
+    private function passwordResetFiltersBlank(Request $request): bool
+    {
+        return !$request->filled('search') && !$request->filled('type') && !$request->filled('organization')
+            && !$request->filled('stream') && !$request->filled('section') && !$request->filled('gender')
+            && !$request->filled('batch') && !$request->filled('semester') && !$request->filled('year_level');
+    }
+
+    // Uncapped count for the Bulk Password Reset panel — the search above is
+    // intentionally capped to 250 for the interactive picker, but a password
+    // reset acts on every matching member, however many that is.
+    public function bulkPasswordResetCount(Request $request)
+    {
+        if ($this->passwordResetFiltersBlank($request)) {
+            return response()->json(['count' => 0, 'with_login' => 0]);
+        }
+
+        $query = $this->filteredMembersQuery($request);
+        $total = $query->count();
+        $withLogin = (clone $query)->whereNotNull('user_id')->count();
+
+        return response()->json(['count' => $total, 'with_login' => $withLogin]);
+    }
+
+    // Super admin only: reset the login password for every member matching the
+    // current filter (not a hand-picked list — the whole point is to cover
+    // members beyond the 250-row interactive picker, e.g. a whole school).
+    public function bulkPasswordReset(Request $request)
+    {
+        $request->validate([
+            'password' => ['required', 'string', 'min:8'],
+        ]);
+
+        if ($this->passwordResetFiltersBlank($request)) {
+            return back()->with('error', 'Choose at least one filter (e.g. organization) before resetting passwords — this is not meant to reset everyone at once.');
+        }
+
+        $userIds = $this->filteredMembersQuery($request)
+            ->whereNotNull('user_id')
+            ->with('user')
+            ->get(['id', 'user_id'])
+            ->filter(fn (Student $member) => $member->user && ! $member->user->isSuperAdmin())
+            ->pluck('user_id')
+            ->unique();
+
+        if ($userIds->isEmpty()) {
+            return back()->with('error', 'No matching member has a login account to reset.');
+        }
+
+        $count = User::whereIn('id', $userIds)->update(['password' => Hash::make($request->input('password'))]);
+
+        return back()->with('success', "Password reset for {$count} account(s) matching the selected filters.");
     }
 
     // ── Bulk update gender / class / section / valid till ────────────────────
