@@ -159,32 +159,33 @@
                     </span>
                 </div>
 
-                <form method="POST" action="{{ route('admin.hr.members.bulk-password-reset') }}" class="mt-3 space-y-3"
-                      @submit="return confirmPasswordReset($event)">
-                    @csrf
-                    <input type="hidden" name="q" :value="q">
-                    <input type="hidden" name="search" :value="q">
-                    <input type="hidden" name="type" :value="type">
-                    <input type="hidden" name="organization" :value="organization">
-                    <input type="hidden" name="stream" :value="stream">
-                    <input type="hidden" name="section" :value="section">
-                    <input type="hidden" name="gender" :value="gender">
-                    <input type="hidden" name="batch" :value="batch">
+                <div class="mt-3 space-y-3">
                     <div>
                         <label class="mb-1 block text-[11px] font-extrabold uppercase tracking-wider text-red-700">Password to set / use for new accounts</label>
-                        <input name="password" x-model="passwordResetPassword" required minlength="8"
-                               class="w-full rounded-xl border border-red-300 bg-white px-3 py-2.5 text-sm font-bold focus:border-red-600 focus:outline-none focus:ring-2 focus:ring-red-600/15">
+                        <input x-model="passwordResetPassword" required minlength="8" :disabled="bulkActionRunning"
+                               class="w-full rounded-xl border border-red-300 bg-white px-3 py-2.5 text-sm font-bold focus:border-red-600 focus:outline-none focus:ring-2 focus:ring-red-600/15 disabled:opacity-60">
                     </div>
-                    <button type="submit" :disabled="!passwordResetWithLogin"
+                    <button type="button" @click="runPasswordReset()" :disabled="!passwordResetWithLogin || bulkActionRunning"
                             class="w-full rounded-xl bg-red-600 px-5 py-3 text-sm font-extrabold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40">
-                        Reset password for <span x-text="passwordResetWithLogin ?? 0"></span> existing account(s)
+                        <span x-show="!(bulkActionRunning && bulkActionKind === 'reset')">Reset password for <span x-text="passwordResetWithLogin ?? 0"></span> existing account(s)</span>
+                        <span x-show="bulkActionRunning && bulkActionKind === 'reset'">Resetting…</span>
                     </button>
-                    <button type="submit" formaction="{{ route('admin.hr.members.bulk-create-logins') }}" :disabled="!passwordResetMissingLogin"
+                    <button type="button" @click="runCreateLogins()" :disabled="!passwordResetMissingLogin || bulkActionRunning"
                             class="w-full rounded-xl border border-amber-300 bg-amber-50 px-5 py-3 text-sm font-extrabold text-amber-800 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-40">
-                        Create login for <span x-text="passwordResetMissingLogin ?? 0"></span> member(s) without one
+                        <span x-show="!(bulkActionRunning && bulkActionKind === 'create')">Create login for <span x-text="passwordResetMissingLogin ?? 0"></span> member(s) without one</span>
+                        <span x-show="bulkActionRunning && bulkActionKind === 'create'">Creating… <span x-text="bulkActionDone"></span> / <span x-text="bulkActionTotal"></span></span>
                     </button>
+
+                    {{-- Progress bar (create-logins runs in batches) --}}
+                    <div x-show="bulkActionRunning && bulkActionKind === 'create'" class="h-2 overflow-hidden rounded-full bg-white">
+                        <div class="h-full bg-amber-500 transition-all" :style="`width: ${bulkActionTotal ? Math.round(bulkActionDone / bulkActionTotal * 100) : 0}%`"></div>
+                    </div>
+
+                    {{-- Result / error message — stays on this page, never navigates away. --}}
+                    <div x-show="bulkActionMessage" class="rounded-xl px-3 py-2.5 text-xs font-bold" :class="bulkActionIsError ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800'" x-text="bulkActionMessage"></div>
+
                     <p class="text-[10px] font-semibold text-gray-400">New logins use the member's roll number as their login ID (email as a fallback).</p>
-                </form>
+                </div>
             </div>
             @endif
 
@@ -308,6 +309,12 @@
             passwordResetMissingLogin: null,
             passwordResetLoading: false,
             passwordResetController: null,
+            bulkActionRunning: false,
+            bulkActionKind: null,
+            bulkActionDone: 0,
+            bulkActionTotal: 0,
+            bulkActionMessage: '',
+            bulkActionIsError: false,
 
             get organizationOptions() {
                 return Object.entries(this.formOptions || {});
@@ -397,18 +404,77 @@
                 }
             },
 
-            confirmPasswordReset(event) {
-                const creatingLogins = event.submitter && event.submitter.formAction && event.submitter.formAction.includes('bulk-create-logins');
-                const count = creatingLogins ? (this.passwordResetMissingLogin ?? 0) : (this.passwordResetWithLogin ?? 0);
-                if (count === 0) { event.preventDefault(); return false; }
-                const ok = confirm(
-                    creatingLogins
-                        ? `This will create a login account (password "${this.passwordResetPassword}") for ${count} member(s) matching the current filters who don't have one yet. Continue?`
-                        : `This will immediately change the login password for ${count} account(s) matching the current filters to "${this.passwordResetPassword}". `
-                          + `They will need the new password to log in. This cannot be undone. Continue?`
-                );
-                if (!ok) event.preventDefault();
-                return ok;
+            bulkActionParams() {
+                return { search: this.q, type: this.type, gender: this.gender, batch: this.batch, organization: this.organization, stream: this.stream, section: this.section, password: this.passwordResetPassword };
+            },
+
+            async postBulkAction(url, params) {
+                const token = document.querySelector('meta[name="csrf-token"]').content;
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': token },
+                    body: JSON.stringify(params),
+                });
+                const payload = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(payload.error || payload.message || `HTTP ${res.status}`);
+                return payload;
+            },
+
+            async runPasswordReset() {
+                const count = this.passwordResetWithLogin ?? 0;
+                if (!count) return;
+                const ok = confirm(`This will immediately change the login password for ${count} account(s) matching the current filters to "${this.passwordResetPassword}". They will need the new password to log in. This cannot be undone. Continue?`);
+                if (!ok) return;
+
+                this.bulkActionRunning = true;
+                this.bulkActionKind = 'reset';
+                this.bulkActionMessage = '';
+                try {
+                    const payload = await this.postBulkAction(@js(route('admin.hr.members.bulk-password-reset')), this.bulkActionParams());
+                    this.bulkActionIsError = false;
+                    this.bulkActionMessage = `Password reset for ${payload.processed} account(s).`;
+                    this.fetchPasswordResetCount();
+                } catch (err) {
+                    this.bulkActionIsError = true;
+                    this.bulkActionMessage = err.message || 'Could not reset passwords.';
+                } finally {
+                    this.bulkActionRunning = false;
+                    this.bulkActionKind = null;
+                }
+            },
+
+            async runCreateLogins() {
+                const total = this.passwordResetMissingLogin ?? 0;
+                if (!total) return;
+                const ok = confirm(`This will create a login account (password "${this.passwordResetPassword}") for ${total} member(s) matching the current filters who don't have one yet. Continue?`);
+                if (!ok) return;
+
+                this.bulkActionRunning = true;
+                this.bulkActionKind = 'create';
+                this.bulkActionMessage = '';
+                this.bulkActionDone = 0;
+                this.bulkActionTotal = total;
+                let createdTotal = 0, conflictsTotal = 0;
+                try {
+                    while (true) {
+                        const payload = await this.postBulkAction(@js(route('admin.hr.members.bulk-create-logins')), this.bulkActionParams());
+                        createdTotal += payload.processed || 0;
+                        conflictsTotal += payload.email_conflicts || 0;
+                        this.bulkActionDone = createdTotal;
+                        this.bulkActionTotal = createdTotal + (payload.remaining || 0);
+                        if (payload.done || !payload.processed) break;
+                    }
+                    this.bulkActionIsError = false;
+                    this.bulkActionMessage = `Created ${createdTotal} login account(s).`
+                        + (conflictsTotal ? ` ${conflictsTotal} used a placeholder login email (their HR email was already taken).` : '');
+                    this.fetchPasswordResetCount();
+                } catch (err) {
+                    this.bulkActionIsError = true;
+                    this.bulkActionMessage = (err.message || 'Could not create logins.') + ` (${createdTotal} created before this happened.)`;
+                } finally {
+                    this.bulkActionRunning = false;
+                    this.bulkActionKind = null;
+                }
             },
             @endif
 

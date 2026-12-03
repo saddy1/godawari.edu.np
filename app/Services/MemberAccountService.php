@@ -15,7 +15,13 @@ class MemberAccountService
     // another account already owns it — a fallback login email was used instead.
     public ?string $lastEmailConflictMessage = null;
 
-    public function sync(Student $member, ?string $password = null, ?string $loginUserId = null, ?string $loginEmail = null): User
+    // For bulk operations (e.g. creating logins for hundreds of members at
+    // once with the same default password): bcrypt is deliberately slow, so
+    // hashing it once outside the loop and passing the hash here — instead
+    // of a plain $password that gets re-hashed on every single call — is
+    // what keeps a few hundred accounts from blowing an HTTP request's
+    // execution time limit.
+    public function sync(Student $member, ?string $password = null, ?string $loginUserId = null, ?string $loginEmail = null, ?string $preHashedPassword = null): User
     {
         $this->lastEmailConflictMessage = null;
 
@@ -44,7 +50,9 @@ class MemberAccountService
 
         if (!$user) {
             $user = new User();
-            $user->password = Hash::make($password ?: $loginCode);
+            $user->password = $preHashedPassword ?: Hash::make($password ?: $loginCode);
+        } elseif ($preHashedPassword) {
+            $user->password = $preHashedPassword;
         } elseif ($password) {
             $user->password = Hash::make($password);
         }

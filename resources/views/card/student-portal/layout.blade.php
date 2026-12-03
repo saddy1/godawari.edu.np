@@ -36,6 +36,7 @@
 
         $navItems = [
             ['label' => 'Dashboard',       'route' => 'student.dashboard',       'active' => 'student.dashboard',       'group' => 'Overview',  'icon' => 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6'],
+            ['label' => 'My Routine',      'route' => 'student.routine',         'active' => 'student.routine',         'group' => 'Academics', 'icon' => 'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z'],
             ['label' => 'Attendance',      'route' => 'student.attendance',      'active' => 'student.attendance',      'group' => 'Academics', 'icon' => 'M9 12l2 2 4-4m5-4v14a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h3.5a2.5 2.5 0 015 0H18a2 2 0 012 2z'],
             ['label' => 'My Exams',        'route' => 'student.results',         'active' => 'student.results',         'group' => 'Academics', 'icon' => 'M9 17v-2m3 2v-4m3 4v-6m4-5H5a2 2 0 00-2 2v10a2 2 0 002 2h14a2 2 0 002-2V8a2 2 0 00-2-2zM8 3v3m8-3v3', 'badge' => $publishedResultsCount],
             ['label' => 'E-Learning',      'route' => 'student.learning',        'active' => 'student.learning',        'group' => 'Resources', 'icon' => 'M12 14l9-5-9-5-9 5 9 5zm0 0v6m0-6L3 9m9 5v6M3 9v6a9 9 0 0018 0V9', 'enabled' => \App\Services\ModuleService::enabled('learning')],

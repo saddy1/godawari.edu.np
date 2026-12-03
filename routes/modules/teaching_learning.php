@@ -5,6 +5,7 @@ use App\Http\Controllers\TeachingLearning\RoutineConfigurationController;
 use App\Http\Controllers\TeachingLearning\RoutineBuilderController;
 use App\Http\Controllers\TeachingLearning\SubjectAssignmentController;
 use App\Http\Controllers\TeachingLearning\TeacherWorkspaceController;
+use App\Http\Controllers\TeachingLearning\TeacherPortalController;
 use App\Http\Controllers\TeachingLearning\MonthlyAttendanceSheetController;
 use Illuminate\Support\Facades\Route;
 
@@ -61,6 +62,12 @@ Route::prefix('admin/teacher')->name('admin.teacher.')->middleware(['auth', 'sta
     Route::get('/attendance/{routineLesson}', [TeacherWorkspaceController::class, 'attendance'])->name('attendance');
     Route::put('/attendance/{routineLesson}', [TeacherWorkspaceController::class, 'saveAttendance'])->name('attendance.save');
     Route::put('/attendance/{routineLesson}/notebook', [TeacherWorkspaceController::class, 'saveNotebook'])->name('attendance.notebook.save');
+    Route::post('/attendance/{routineLesson}/finish', [TeacherWorkspaceController::class, 'finishAttendance'])->name('attendance.finish');
     Route::get('/complaints', [TeacherWorkspaceController::class, 'complaints'])->name('complaints');
     Route::post('/complaints', [TeacherWorkspaceController::class, 'submitComplaint'])->name('complaints.store');
+    // Teacher app: whole-week routine and the attendance records of their own classes.
+    Route::get('/routine', [TeacherPortalController::class, 'routine'])->name('routine');
+    Route::get('/records', [TeacherPortalController::class, 'records'])->name('records');
+    Route::get('/records/subject', [TeacherPortalController::class, 'subject'])->name('records.subject');
+    Route::get('/records/{session}', [TeacherPortalController::class, 'show'])->whereNumber('session')->name('records.show');
 });

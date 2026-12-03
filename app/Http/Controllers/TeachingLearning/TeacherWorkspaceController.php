@@ -157,10 +157,41 @@ class TeacherWorkspaceController extends Controller
                     'marked_at' => now(),
                 ]);
             }
-            $session->update(['submitted_at' => now()]);
+            // Only the FIRST save stamps submitted_at — a later edit isn't a
+            // later "submission", so Class Records can tell on-time apart
+            // from late by this timestamp alone.
+            if (! $session->submitted_at) {
+                $session->update(['submitted_at' => now()]);
+            }
         });
 
         return response()->json(['saved' => true, 'saved_at' => now()->format('h:i:s A')]);
+    }
+
+    // "Finish" (used when every remaining student is simply present): fills
+    // in any student nobody tapped yet as present, then stamps submitted_at
+    // if this is the first save — same semantics as a normal save, just for
+    // the whole roster at once.
+    public function finishAttendance(Request $request, RoutineLesson $routineLesson)
+    {
+        $routineLesson->load(['plan', 'period', 'endPeriod', 'groups.teachers']);
+        app(RoutineLessonRosterService::class)->sync($routineLesson);
+        $routineLesson->load(['groups.teachers', 'groups.students']);
+        $groups = $this->authorizeAttendance($routineLesson, $request->user());
+        $session = $this->session($routineLesson, $request->user());
+        foreach ($groups->flatMap->students->unique('id') as $student) {
+            RoutineStudentAttendance::firstOrCreate(
+                ['routine_attendance_session_id' => $session->id, 'student_id' => $student->id],
+                ['status' => 'present', 'marked_by' => $request->user()->id, 'marked_at' => now()]
+            );
+        }
+        if (! $session->submitted_at) {
+            $session->update(['submitted_at' => now()]);
+        }
+        [, $closesAt] = $this->attendanceWindow($routineLesson);
+        $late = now()->gt($closesAt) ? ' (late submission — class has ended)' : '';
+
+        return response()->json(['saved' => true, 'message' => "Attendance finished{$late}."]);
     }
 
     // Notebook checking is a separate judgement call from attendance — a

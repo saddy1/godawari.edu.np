@@ -125,6 +125,7 @@ Route::post('/student/card/logout', [StudentAuthController::class, 'logout'])->m
 Route::middleware(['card.student', 'module.enabled:card'])->prefix('student/card')->name('student.')->group(function () {
     Route::get('/dashboard', [StudentPortalController::class, 'dashboard'])->name('dashboard');
     Route::get('/attendance', [StudentPortalController::class, 'attendance'])->name('attendance');
+    Route::get('/routine', [StudentPortalController::class, 'routine'])->name('routine');
     Route::get('/results', [StudentPortalController::class, 'results'])->name('results');
     Route::get('/exams/{examination}/marksheet', [StudentPortalController::class, 'marksheet'])->name('marksheet');
     Route::get('/learning', [StudentPortalController::class, 'learning'])->name('learning');

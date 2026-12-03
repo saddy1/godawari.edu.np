@@ -147,6 +147,15 @@ class StudentPortalController extends Controller
         return view('card.student-portal.attendance', array_merge($data, ['student' => $student]));
     }
 
+    public function routine(\App\Services\StudentRoutineService $routines)
+    {
+        $student = $this->getStudent();
+        $data = $routines->build($student);
+        $today = now()->format('l');
+
+        return view('card.student-portal.routine', $data + compact('student', 'today'));
+    }
+
     // "My Exams" — every exam this student has been issued a symbol number
     // for, each with its exam-day
     // attendance (as marked by the invigilating teacher — separate from the

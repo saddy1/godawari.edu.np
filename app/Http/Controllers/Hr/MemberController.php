@@ -888,13 +888,34 @@ class MemberController extends Controller
         $query = $this->filteredMembersQuery($request);
         $total = $query->count();
         $withLogin = (clone $query)->whereNotNull('user_id')->count();
+        $creatable = $this->creatableLoginsQuery($request)->count();
 
-        return response()->json(['count' => $total, 'with_login' => $withLogin, 'missing_login' => $total - $withLogin]);
+        return response()->json([
+            'count' => $total,
+            'with_login' => $withLogin,
+            'missing_login' => $total - $withLogin,
+            'creatable' => $creatable,
+        ]);
     }
 
     // Super admin only: every matching member without a login account yet gets
     // one — roll number becomes the login ID (same rule MemberAccountService
     // already uses for a single member), with the given password.
+    // Only members that can actually get a login (a roll number or an email
+    // to build one from) — kept as its own query so a batch never re-fetches
+    // a member it can't process, which would spin forever instead of finishing.
+    private function creatableLoginsQuery(Request $request)
+    {
+        return $this->filteredMembersQuery($request)->whereNull('user_id')
+            ->where(fn ($q) => $q->where(fn ($r) => $r->whereNotNull('roll_number')->where('roll_number', '!=', ''))
+                ->orWhere(fn ($r) => $r->whereNotNull('email')->where('email', '!=', '')));
+    }
+
+    // Called repeatedly by the browser (one batch per call) instead of doing
+    // everyone in a single request — bcrypt is deliberately slow, and a few
+    // hundred members in one request used to blow past PHP's execution time
+    // limit. Hashing the password once per batch (not once per member, as
+    // sync() alone would do) is what makes even a 200-member batch fast.
     public function bulkCreateLogins(Request $request, MemberAccountService $accountService)
     {
         $request->validate([
@@ -902,37 +923,32 @@ class MemberController extends Controller
         ]);
 
         if ($this->passwordResetFiltersBlank($request)) {
-            return back()->with('error', 'Choose at least one filter (e.g. organization) before creating login accounts.');
+            return response()->json(['error' => 'Choose at least one filter (e.g. organization) before creating login accounts.'], 422);
         }
 
-        $members = $this->filteredMembersQuery($request)->whereNull('user_id')->get();
-
-        $skipped = $members->filter(fn (Student $member) => blank($member->roll_number) && blank($member->email));
-        $toCreate = $members->diff($skipped);
+        set_time_limit(120);
+        $batchSize = 200;
+        $batch = $this->creatableLoginsQuery($request)->limit($batchSize)->get();
+        $hashedPassword = Hash::make($request->input('password'));
 
         $created = 0;
         $emailConflicts = 0;
-        foreach ($toCreate as $member) {
-            $accountService->sync($member, $request->input('password'));
+        foreach ($batch as $member) {
+            $accountService->sync($member, preHashedPassword: $hashedPassword);
             $created++;
             if ($accountService->lastEmailConflictMessage) {
                 $emailConflicts++;
             }
         }
 
-        if ($created === 0) {
-            return back()->with('error', 'No matching member is missing a login account (or none has a roll number/email to build one from).');
-        }
+        $remaining = $this->creatableLoginsQuery($request)->count();
 
-        $message = "Created {$created} login account(s).";
-        if ($skipped->isNotEmpty()) {
-            $message .= " {$skipped->count()} skipped — no roll number or email to build a login from.";
-        }
-        if ($emailConflicts > 0) {
-            $message .= " {$emailConflicts} used a placeholder login email because their HR email was already taken by another account.";
-        }
-
-        return back()->with('success', $message);
+        return response()->json([
+            'processed' => $created,
+            'email_conflicts' => $emailConflicts,
+            'remaining' => $remaining,
+            'done' => $remaining === 0,
+        ]);
     }
 
     // Super admin only: reset the login password for every member matching the
@@ -945,9 +961,10 @@ class MemberController extends Controller
         ]);
 
         if ($this->passwordResetFiltersBlank($request)) {
-            return back()->with('error', 'Choose at least one filter (e.g. organization) before resetting passwords — this is not meant to reset everyone at once.');
+            return response()->json(['error' => 'Choose at least one filter (e.g. organization) before resetting passwords — this is not meant to reset everyone at once.'], 422);
         }
 
+        set_time_limit(60);
         $userIds = $this->filteredMembersQuery($request)
             ->whereNotNull('user_id')
             ->with('user')
@@ -957,12 +974,12 @@ class MemberController extends Controller
             ->unique();
 
         if ($userIds->isEmpty()) {
-            return back()->with('error', 'No matching member has a login account to reset.');
+            return response()->json(['error' => 'No matching member has a login account to reset.'], 422);
         }
 
         $count = User::whereIn('id', $userIds)->update(['password' => Hash::make($request->input('password'))]);
 
-        return back()->with('success', "Password reset for {$count} account(s) matching the selected filters.");
+        return response()->json(['processed' => $count, 'done' => true]);
     }
 
     // ── Bulk update gender / class / section / valid till ────────────────────
