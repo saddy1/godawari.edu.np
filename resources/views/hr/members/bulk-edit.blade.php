@@ -150,11 +150,12 @@
                 </p>
 
                 <div class="mt-3 rounded-xl bg-white px-3 py-2.5 text-xs font-bold text-gray-600">
-                    <span x-show="!organization && !stream && !section && !type && !gender && !batch && !q">Choose a filter on the left (e.g. Organization) to see how many accounts this will reset.</span>
+                    <span x-show="!organization && !stream && !section && !type && !gender && !batch && !q">Choose a filter on the left (e.g. Organization) to see how many accounts this will reach.</span>
                     <span x-show="(organization || stream || section || type || gender || batch || q) && passwordResetLoading">Checking…</span>
                     <span x-show="(organization || stream || section || type || gender || batch || q) && !passwordResetLoading && passwordResetCount !== null">
                         <span x-text="passwordResetCount"></span> member(s) match these filters ·
-                        <strong><span x-text="passwordResetWithLogin"></span> have a login account</strong> and will be reset.
+                        <strong><span x-text="passwordResetWithLogin"></span> have a login account</strong> (will be reset) ·
+                        <strong class="text-amber-700"><span x-text="passwordResetMissingLogin"></span> have none yet</strong> (can be created below).
                     </span>
                 </div>
 
@@ -170,14 +171,19 @@
                     <input type="hidden" name="gender" :value="gender">
                     <input type="hidden" name="batch" :value="batch">
                     <div>
-                        <label class="mb-1 block text-[11px] font-extrabold uppercase tracking-wider text-red-700">New password for all matching accounts</label>
+                        <label class="mb-1 block text-[11px] font-extrabold uppercase tracking-wider text-red-700">Password to set / use for new accounts</label>
                         <input name="password" x-model="passwordResetPassword" required minlength="8"
                                class="w-full rounded-xl border border-red-300 bg-white px-3 py-2.5 text-sm font-bold focus:border-red-600 focus:outline-none focus:ring-2 focus:ring-red-600/15">
                     </div>
                     <button type="submit" :disabled="!passwordResetWithLogin"
                             class="w-full rounded-xl bg-red-600 px-5 py-3 text-sm font-extrabold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40">
-                        Reset password for <span x-text="passwordResetWithLogin ?? 0"></span> account(s)
+                        Reset password for <span x-text="passwordResetWithLogin ?? 0"></span> existing account(s)
                     </button>
+                    <button type="submit" formaction="{{ route('admin.hr.members.bulk-create-logins') }}" :disabled="!passwordResetMissingLogin"
+                            class="w-full rounded-xl border border-amber-300 bg-amber-50 px-5 py-3 text-sm font-extrabold text-amber-800 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-40">
+                        Create login for <span x-text="passwordResetMissingLogin ?? 0"></span> member(s) without one
+                    </button>
+                    <p class="text-[10px] font-semibold text-gray-400">New logins use the member's roll number as their login ID (email as a fallback).</p>
                 </form>
             </div>
             @endif
@@ -299,6 +305,7 @@
             passwordResetPassword: '12345678',
             passwordResetCount: null,
             passwordResetWithLogin: null,
+            passwordResetMissingLogin: null,
             passwordResetLoading: false,
             passwordResetController: null,
 
@@ -367,6 +374,7 @@
                 if (!this.q && !this.type && !this.gender && !this.batch && !this.organization && !this.stream && !this.section) {
                     this.passwordResetCount = null;
                     this.passwordResetWithLogin = null;
+                    this.passwordResetMissingLogin = null;
                     return;
                 }
 
@@ -381,6 +389,7 @@
                     const payload = await res.json();
                     this.passwordResetCount = payload.count ?? 0;
                     this.passwordResetWithLogin = payload.with_login ?? 0;
+                    this.passwordResetMissingLogin = payload.missing_login ?? 0;
                 } catch (err) {
                     if (err.name !== 'AbortError') console.error('Unable to check password reset count:', err);
                 } finally {
@@ -389,11 +398,14 @@
             },
 
             confirmPasswordReset(event) {
-                const count = this.passwordResetWithLogin ?? 0;
+                const creatingLogins = event.submitter && event.submitter.formAction && event.submitter.formAction.includes('bulk-create-logins');
+                const count = creatingLogins ? (this.passwordResetMissingLogin ?? 0) : (this.passwordResetWithLogin ?? 0);
                 if (count === 0) { event.preventDefault(); return false; }
                 const ok = confirm(
-                    `This will immediately change the login password for ${count} account(s) matching the current filters to "${this.passwordResetPassword}". `
-                    + `They will need the new password to log in. This cannot be undone. Continue?`
+                    creatingLogins
+                        ? `This will create a login account (password "${this.passwordResetPassword}") for ${count} member(s) matching the current filters who don't have one yet. Continue?`
+                        : `This will immediately change the login password for ${count} account(s) matching the current filters to "${this.passwordResetPassword}". `
+                          + `They will need the new password to log in. This cannot be undone. Continue?`
                 );
                 if (!ok) event.preventDefault();
                 return ok;

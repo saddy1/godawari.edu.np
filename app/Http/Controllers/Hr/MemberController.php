@@ -882,14 +882,57 @@ class MemberController extends Controller
     public function bulkPasswordResetCount(Request $request)
     {
         if ($this->passwordResetFiltersBlank($request)) {
-            return response()->json(['count' => 0, 'with_login' => 0]);
+            return response()->json(['count' => 0, 'with_login' => 0, 'missing_login' => 0]);
         }
 
         $query = $this->filteredMembersQuery($request);
         $total = $query->count();
         $withLogin = (clone $query)->whereNotNull('user_id')->count();
 
-        return response()->json(['count' => $total, 'with_login' => $withLogin]);
+        return response()->json(['count' => $total, 'with_login' => $withLogin, 'missing_login' => $total - $withLogin]);
+    }
+
+    // Super admin only: every matching member without a login account yet gets
+    // one — roll number becomes the login ID (same rule MemberAccountService
+    // already uses for a single member), with the given password.
+    public function bulkCreateLogins(Request $request, MemberAccountService $accountService)
+    {
+        $request->validate([
+            'password' => ['required', 'string', 'min:8'],
+        ]);
+
+        if ($this->passwordResetFiltersBlank($request)) {
+            return back()->with('error', 'Choose at least one filter (e.g. organization) before creating login accounts.');
+        }
+
+        $members = $this->filteredMembersQuery($request)->whereNull('user_id')->get();
+
+        $skipped = $members->filter(fn (Student $member) => blank($member->roll_number) && blank($member->email));
+        $toCreate = $members->diff($skipped);
+
+        $created = 0;
+        $emailConflicts = 0;
+        foreach ($toCreate as $member) {
+            $accountService->sync($member, $request->input('password'));
+            $created++;
+            if ($accountService->lastEmailConflictMessage) {
+                $emailConflicts++;
+            }
+        }
+
+        if ($created === 0) {
+            return back()->with('error', 'No matching member is missing a login account (or none has a roll number/email to build one from).');
+        }
+
+        $message = "Created {$created} login account(s).";
+        if ($skipped->isNotEmpty()) {
+            $message .= " {$skipped->count()} skipped — no roll number or email to build a login from.";
+        }
+        if ($emailConflicts > 0) {
+            $message .= " {$emailConflicts} used a placeholder login email because their HR email was already taken by another account.";
+        }
+
+        return back()->with('success', $message);
     }
 
     // Super admin only: reset the login password for every member matching the
